@@ -1,14 +1,80 @@
 import datetime
 import pandas as pd
 import requests
+from airflow.providers.smtp.hooks.smtp import SmtpHook
 from airflow.sdk import dag, task, PokeReturnValue, BaseHook
 import pendulum
+from airflow.utils.email import send_email
+
+YOUR_EMAIL_RECIPIENTS = [""]
+
+
+# --- 2. DEFINE CUSTOM EMAIL CALLBACK FUNCTIONS ---
+
+def send_failure_email(context):
+
+    ti = context["task_instance"]
+    dag_id = ti.dag_id
+    task_id = ti.task_id
+
+    log_url = ti.log_url
+    exception = context.get("exception")
+
+    subject = f"[Airflow] TASK FAILED: {dag_id}.{task_id}"
+    html_content = f"""
+    <h3>Task Failure Alert</h3>
+    <p>A task in your DAG has failed. Please investigate.</p>
+    <br>
+    <p><strong>DAG:</strong> {dag_id}</p>
+    <p><strong>Task:</strong> {task_id}</p>
+    <p><strong>Log URL:</strong> <a href="{log_url}">Click Here for Logs</a></p>
+    <br>
+    <p><strong>Error:</strong></p>
+    <pre><code>{exception}</code></pre>
+    """
+
+    print(f"Sending failure email for {dag_id}.{task_id}")
+    send_email(
+        to=YOUR_EMAIL_RECIPIENTS,
+        subject=subject,
+        html_content=html_content
+    )
+
+
+def send_success_email(context):
+    ti = context["task_instance"]
+    dag_id = ti.dag_id
+    task_id = ti.task_id
+
+    log_url = ti.log_url
+
+    subject = f"[Airflow] TASK SUCCEEDED: {dag_id}.{task_id}"
+    html_content = f"""
+    <h3>Task Success Notification</h3>
+    <p>A task in your DAG has succeeded.</p>
+    <br>
+    <p><strong>DAG:</strong> {dag_id}</p>
+    <p><strong>Task:</strong> {task_id}</p>
+    <p><strong>Log URL:</strong> <a href="{log_url}">Click Here for Logs</a></p>
+    """
+
+    print(f"Sending success email for {dag_id}.{task_id}")
+    send_email(
+        to=YOUR_EMAIL_RECIPIENTS,
+        subject=subject,
+        html_content=html_content
+    )
 
 @dag(
     dag_id='flightdeck_pipeline_dag',
     start_date=pendulum.datetime(2025, 11, 16, tz="UTC"),
     schedule="0 1 * * *",
     catchup=False,
+    default_args={
+        "owner": "airflow",
+        "on_failure_callback": send_failure_email,
+        "on_success_callback": send_success_email,
+    },
     tags=['flightdeck', 'etl'],
 )
 def flightdeck_pipeline_dag():
@@ -103,6 +169,20 @@ def flightdeck_pipeline_dag():
         print(f"✅ Success! Fetched metadata for {len(new_aircraft_metadata)} aircraft.")
         return new_aircraft_metadata
 
+    @task
+    def task_to_test():
+        SHOULD_FAIL = False
+
+        print(f"Testing with SHOULD_FAIL = {SHOULD_FAIL}")
+
+        if SHOULD_FAIL:
+            print("This task is set to fail deliberately.")
+            raise Exception("Deliberate failure to test custom email!")
+        else:
+            print("This task is set to succeed.")
+            return "Success! Check your email."
+
+
     # @task
     # def transform_and_enrich_data():
     #     pass
@@ -119,8 +199,10 @@ def flightdeck_pipeline_dag():
     # def data_validation():
     #     pass
 
-    token = is_api_available() >> get_opensky_token()
-    flight_data = extract_raw_flights(token)
-    extract_aircraft_metadata(token, flight_data)
+    task_to_test()
+
+    # token = is_api_available() >> get_opensky_token()
+    # flight_data = extract_raw_flights(token)
+    # extract_aircraft_metadata(token, flight_data)
 
 flightdeck_pipeline_dag()
